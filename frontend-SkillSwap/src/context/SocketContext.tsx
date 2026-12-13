@@ -14,8 +14,11 @@ const SocketContext = createContext<SocketContextType>({
   isConnected: false
 });
 
-const SOCKET_SERVER_URL =
-  process.env.NEXT_PUBLIC_SOCKET_SERVER_URL || 'http://localhost:5000';
+const SOCKET_SERVER_URL = (
+  process.env.NEXT_PUBLIC_SOCKET_SERVER_URL || 'https://skillswap-rtgx.onrender.com'
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 export function SocketProvider({ children }: { children: React.ReactNode }) {
   const { user, refreshProfile } = useAuth();

@@ -1,9 +1,6 @@
 const allowedOrigins = [
   process.env.CLIENT_URL,
-  'https://skillswap-01.vercel.app',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'http://localhost:3001'
+  'https://skillswap-01.vercel.app'
 ].filter(Boolean);
 
 const corsOptions = {

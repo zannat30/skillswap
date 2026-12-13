@@ -2,7 +2,7 @@ function getApiBaseUrl(): string {
   let url = (
     process.env.NEXT_PUBLIC_API_BASE_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
-    'http://localhost:5000/api'
+    'https://skillswap-rtgx.onrender.com/api'
   ).trim();
   // Remove trailing slashes
   url = url.replace(/\/+$/, '');

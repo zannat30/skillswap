@@ -657,7 +657,7 @@ cd skillswap
    ```
    *Expected Terminal Output:*
    ```text
-   [SkillSwap Server] 🚀 Express REST API listening on http://localhost:5000
+   [SkillSwap Server] 🚀 Express REST API listening on https://skillswap-rtgx.onrender.com
    [Socket.io Engine] ⚡ WebSocket Server initialized and awaiting room connections
    [MongoDB Atlas]    ✅ Connected successfully to cluster0.mongodb.net/skillswap
    ```
@@ -682,11 +682,11 @@ cd skillswap
    *Expected Terminal Output:*
    ```text
    ▲ Next.js 14.2.x
-   - Local:        http://localhost:3000
+   - Live URL:     https://skillswap-01.vercel.app/
    - Environments: .env.local
    ✓ Ready in 1.8s
    ```
-5. Open your browser and visit **`http://localhost:3000`**.
+5. Open your browser and visit **`https://skillswap-01.vercel.app/`**.
 
 ---
 
@@ -738,7 +738,7 @@ SkillSwap uses the official Google Gemini API to power the 24/7 **SkillBot AI**.
 # ============================================================================
 NODE_ENV=development
 PORT=5000
-CLIENT_URL=http://localhost:3000
+CLIENT_URL=https://skillswap-01.vercel.app
 
 # ============================================================================
 # 2. MONGODB ATLAS DATABASE CONFIGURATION
@@ -768,7 +768,7 @@ SESSION_DURATION_SECONDS=3600
 # 5. GOOGLE GEMINI AI SDK CONFIGURATION
 # ============================================================================
 GEMINI_API_KEY=AIzaSyD-ReplaceWithYourActualGoogleAIStudioKey
-GEMINI_MODEL_NAME=gemini-2.5-flash
+GEMINI_MODEL_NAME=gemini-3.5-flash-lite
 ```
 
 ### 18.2 Frontend Configuration (`frontend-SkillSwap/.env.local`)
@@ -777,8 +777,8 @@ GEMINI_MODEL_NAME=gemini-2.5-flash
 # ============================================================================
 # NEXT.JS PUBLIC ENVIRONMENT VARIABLES
 # ============================================================================
-NEXT_PUBLIC_API_BASE_URL=http://localhost:5000/api
-NEXT_PUBLIC_SOCKET_SERVER_URL=http://localhost:5000
+NEXT_PUBLIC_API_BASE_URL=https://skillswap-rtgx.onrender.com/api
+NEXT_PUBLIC_SOCKET_SERVER_URL=https://skillswap-rtgx.onrender.com
 NEXT_PUBLIC_APP_NAME=SkillSwap
 NEXT_PUBLIC_DEFAULT_SESSION_COST=50
 ```

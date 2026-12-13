@@ -125,7 +125,7 @@ if (require.main === module) {
   connectDB().then(async () => {
     await sweepExpiredPendingSessions().catch(() => {});
     server.listen(PORT, () => {
-      console.log(`[SkillSwap Server] 🚀 Express REST API listening on http://localhost:${PORT}`);
+      console.log(`[SkillSwap Server] 🚀 Express REST API listening on https://skillswap-rtgx.onrender.com (PORT ${PORT})`);
       console.log(`[Socket.io Engine] ⚡ WebSocket Server initialized and awaiting room connections`);
       console.log(`[Escrow Watchdog] ⏱️ 24-Hour PENDING session auto-cancel & refund timer active`);
     });
