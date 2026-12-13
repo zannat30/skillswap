@@ -1,6 +1,8 @@
 function getApiBaseUrl(): string {
   let url = (
-    process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000/api'
+    process.env.NEXT_PUBLIC_API_BASE_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    'http://localhost:5000/api'
   ).trim();
   // Remove trailing slashes
   url = url.replace(/\/+$/, '');
@@ -43,12 +45,16 @@ export async function apiRequest<T = any>(
   const fullUrl = `${API_BASE_URL}${cleanEndpoint}`;
 
   let response: Response;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
   try {
     response = await fetch(fullUrl, {
       ...options,
-      headers
+      headers,
+      signal: options.signal || controller.signal
     });
   } catch (networkErr: any) {
+    clearTimeout(timeoutId);
     const errorMsg =
       'Data fetching error from database: Unable to reach backend server. Please verify your internet and backend status.';
     triggerDatabaseErrorPopup(errorMsg, 'CONNECTION_ERROR');
@@ -57,6 +63,7 @@ export async function apiRequest<T = any>(
     err.httpStatus = 503;
     throw err;
   }
+  clearTimeout(timeoutId);
 
   let rawText = '';
   let data: any = {};

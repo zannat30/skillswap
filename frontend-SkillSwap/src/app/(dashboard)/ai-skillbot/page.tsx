@@ -2,13 +2,24 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sparkles, Send, Map, Star, ArrowUpRight } from 'lucide-react';
+import {
+  Sparkles,
+  Send,
+  Map,
+  Star,
+  ArrowUpRight,
+  Trash2,
+  Cpu,
+  Loader2,
+  BookOpen
+} from 'lucide-react';
 import { apiRequest } from '@/lib/apiClient';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 
 interface SuggestedMentorItem {
   userId: string;
@@ -16,6 +27,7 @@ interface SuggestedMentorItem {
   rating: number;
   totalSessions: number;
   matchingSkill: string;
+  isDirectMatch?: boolean;
 }
 
 interface RoadmapWeek {
@@ -32,6 +44,53 @@ interface BotChatItem {
   steps?: string[];
   roadmapWeeks?: RoadmapWeek[];
   suggestedMentors?: SuggestedMentorItem[];
+  source?: 'gemini' | 'fallback';
+  model?: string;
+}
+
+interface AiStatusInfo {
+  configured: boolean;
+  model: string;
+  provider: string;
+  status: string;
+}
+
+const WELCOME_MESSAGE: BotChatItem = {
+  id: 'welcome-msg',
+  sender: 'bot',
+  text: "Hello! I'm **SkillBot**, your 24/7 AI Technical Mentor powered by **Google Gemini**.\n\nAsk me coding or architectural questions (I remember our conversation!), generate a tailored **4-Week Learning Roadmap**, or let me match you with top **SkillSwap peer mentors**."
+};
+
+const QUICK_PROMPTS = [
+  {
+    label: 'Fix React useEffect loop',
+    type: 'ask' as const,
+    value: 'Why does React useEffect cause an infinite loop and how do I fix it with clean code?'
+  },
+  {
+    label: '4-Week Next.js & TypeScript Roadmap',
+    type: 'roadmap' as const,
+    value: 'Next.js App Router & TypeScript'
+  },
+  {
+    label: '4-Week Python & AI Roadmap',
+    type: 'roadmap' as const,
+    value: 'Python & Machine Learning Fundamentals'
+  },
+  {
+    label: 'How SkillSwap Escrow works',
+    type: 'ask' as const,
+    value: 'Explain how SkillSwap 50 CR Escrow, 45/5 split, and dispute refunds work.'
+  }
+];
+
+function formatModelBadge(modelName?: string): string {
+  if (!modelName || modelName === 'local-fallback') return 'Smart Fallback';
+  return modelName
+    .replace(/^models\//i, '')
+    .split('-')
+    .map((part) => (part.length > 0 ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+    .join(' ');
 }
 
 export default function AISkillBotPage() {
@@ -39,25 +98,73 @@ export default function AISkillBotPage() {
   const { user, setSearchQuery } = useAuth();
   const [input, setInput] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [messages, setMessages] = useState<BotChatItem[]>([
-    {
-      id: 'welcome-msg',
-      sender: 'bot',
-      text: "Hello! I'm SkillBot, your AI mentor. You can ask me technical questions, generate a 4-week learning roadmap, or request a mentor recommendation for a specific skill. How can I help you today?"
-    }
-  ]);
+  const [loadingMode, setLoadingMode] = useState<'ask' | 'roadmap'>('ask');
+  const [aiStatus, setAiStatus] = useState<AiStatusInfo | null>(null);
+  const [messages, setMessages] = useState<BotChatItem[]>([WELCOME_MESSAGE]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const storageKey = `skillswap_ai_chat_${user?._id || 'guest'}`;
+
+  // Load persisted session chat history
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+        }
+      }
+    } catch (_) {}
+  }, [storageKey]);
+
+  // Save chat history in sessionStorage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(messages.slice(-30)));
+    } catch (_) {}
+  }, [messages, storageKey]);
+
+  // Fetch Gemini engine status
+  useEffect(() => {
+    let active = true;
+    apiRequest('/ai/status')
+      .then((res) => {
+        if (active && res?.success) {
+          setAiStatus({
+            configured: Boolean(res.configured),
+            model: res.model || 'gemini-3.5-flash-lite',
+            provider: res.provider || 'google-gemini',
+            status: res.status || 'READY'
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, isLoading]);
 
-  // Feature #42 & #44: Ask AI SkillBot (/api/ai/ask)
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
+  const buildConversationHistory = (currentMessages: BotChatItem[]) =>
+    currentMessages
+      .filter((m) => m.id !== 'welcome-msg' && m.text)
+      .slice(-10)
+      .map((m) => ({
+        role: m.sender === 'user' ? 'user' : 'model',
+        text: m.text || ''
+      }));
+
+  // Feature #42 & #44: Ask AI SkillBot (/api/ai/ask) with multi-turn memory
+  const sendQuestion = async (rawQuestion: string) => {
+    const trimmed = rawQuestion.trim();
     if (!trimmed || isLoading) return;
 
+    const historyPayload = buildConversationHistory(messages);
     const userMsg: BotChatItem = {
       id: `user-${Date.now()}`,
       sender: 'user',
@@ -66,12 +173,16 @@ export default function AISkillBotPage() {
 
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
+    setLoadingMode('ask');
     setIsLoading(true);
 
     try {
       const res = await apiRequest('/ai/ask', {
         method: 'POST',
-        body: JSON.stringify({ question: trimmed })
+        body: JSON.stringify({
+          question: trimmed,
+          history: historyPayload
+        })
       });
 
       const botMsg: BotChatItem = {
@@ -79,8 +190,10 @@ export default function AISkillBotPage() {
         sender: 'bot',
         questionTopic: trimmed,
         text: res?.answer,
-        steps: res?.steps,
-        suggestedMentors: res?.suggestedMentors
+        steps: Array.isArray(res?.steps) ? res.steps : [],
+        suggestedMentors: res?.suggestedMentors,
+        source: res?.source,
+        model: res?.model
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch (err: any) {
@@ -90,28 +203,27 @@ export default function AISkillBotPage() {
           {
             id: `bot-err-${Date.now()}`,
             sender: 'bot',
-            text: `⚠️ 403 FORBIDDEN_DOMAIN: ${err.message}`
+            text: `⚠️ **403 FORBIDDEN_DOMAIN:** ${err.message}`
           }
         ]);
       } else {
         setMessages((prev) => [
           ...prev,
           {
-            id: `bot-${Date.now()}`,
+            id: `bot-err-${Date.now()}`,
             sender: 'bot',
-            questionTopic: trimmed,
-            text: `Based on your question about "${trimmed}", here is a structured learning path:`,
-            steps: [
-              'Understand the core fundamentals.',
-              'Build a small practical project.',
-              'Book a session with a mentor on our marketplace to review your code!'
-            ]
+            text: `⚠️ ${err?.message || 'Unable to reach SkillBot right now. Please try again shortly.'}`
           }
         ]);
       }
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendQuestion(input);
   };
 
   // Feature #43: Generate Multi-Week Learning Roadmap (/api/ai/roadmap)
@@ -127,6 +239,7 @@ export default function AISkillBotPage() {
 
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
+    setLoadingMode('roadmap');
     setIsLoading(true);
 
     try {
@@ -141,7 +254,9 @@ export default function AISkillBotPage() {
         questionTopic: topic,
         text: res?.roadmapMarkdown,
         roadmapWeeks: res?.weeks,
-        suggestedMentors: res?.suggestedMentors
+        suggestedMentors: res?.suggestedMentors,
+        source: res?.source,
+        model: res?.model
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch (err: any) {
@@ -152,8 +267,8 @@ export default function AISkillBotPage() {
           sender: 'bot',
           text:
             err?.code === 'FORBIDDEN_DOMAIN'
-              ? `⚠️ 403 FORBIDDEN_DOMAIN: ${err.message}`
-              : err.message || 'Unable to generate roadmap.'
+              ? `⚠️ **403 FORBIDDEN_DOMAIN:** ${err.message}`
+              : `⚠️ ${err?.message || 'Unable to generate roadmap.'}`
         }
       ]);
     } finally {
@@ -161,10 +276,23 @@ export default function AISkillBotPage() {
     }
   };
 
+  const handleClearChat = () => {
+    setMessages([WELCOME_MESSAGE]);
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem(storageKey);
+    }
+  };
+
   const handleBookSuggestedMentor = (mentorName: string) => {
     setSearchQuery(mentorName);
     router.push('/marketplace');
   };
+
+  const activeBadgeLabel = aiStatus
+    ? aiStatus.configured
+      ? formatModelBadge(aiStatus.model)
+      : 'Fallback Mode'
+    : 'Gemini AI';
 
   return (
     <Card className="chat-container">
@@ -182,17 +310,24 @@ export default function AISkillBotPage() {
             <Sparkles size={20} />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2" style={{ flexWrap: 'wrap' }}>
               <h3 className="font-bold glowing-text">SkillBot AI</h3>
-              <Badge variant="cyan">Gemini 2.5</Badge>
+              <Badge variant={aiStatus?.configured === false ? 'amber' : 'cyan'}>
+                <Cpu size={11} /> {activeBadgeLabel}
+              </Badge>
+              {aiStatus?.configured && (
+                <Badge variant="emerald" style={{ fontSize: '0.68rem' }}>
+                  ● Live
+                </Badge>
+              )}
             </div>
             <p className="text-xs text-secondary">
-              Technical Q&amp;A, 4-Week Study Roadmaps &amp; Marketplace Mentor Matchmaking
+              Multi-turn Technical Q&amp;A, 4-Week Study Roadmaps &amp; Marketplace Mentor Matchmaking
             </p>
           </div>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex gap-2" style={{ flexWrap: 'wrap' }}>
           <Button
             type="button"
             variant="outline"
@@ -203,6 +338,18 @@ export default function AISkillBotPage() {
           >
             <Map size={14} className="text-emerald" /> Generate 4-Week Roadmap
           </Button>
+          {messages.length > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isLoading}
+              onClick={handleClearChat}
+              title="Reset conversation memory"
+            >
+              <Trash2 size={14} /> Clear
+            </Button>
+          )}
         </div>
       </div>
 
@@ -216,7 +363,7 @@ export default function AISkillBotPage() {
               <div
                 className="msg-bubble"
                 style={{
-                  maxWidth: '84%',
+                  maxWidth: '86%',
                   background: '#121216',
                   borderColor: 'var(--shadcn-border)'
                 }}
@@ -224,8 +371,6 @@ export default function AISkillBotPage() {
                 {msg.text && (
                   <div
                     style={{
-                      whiteSpace: 'pre-wrap',
-                      lineHeight: 1.6,
                       marginBottom:
                         (msg.steps && msg.steps.length > 0) ||
                         (msg.roadmapWeeks && msg.roadmapWeeks.length > 0) ||
@@ -234,7 +379,7 @@ export default function AISkillBotPage() {
                           : 0
                     }}
                   >
-                    {msg.text}
+                    <MarkdownRenderer content={msg.text} />
                   </div>
                 )}
 
@@ -259,7 +404,7 @@ export default function AISkillBotPage() {
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
                       gap: '10px',
                       marginBottom: '14px'
                     }}
@@ -272,15 +417,18 @@ export default function AISkillBotPage() {
                           padding: '12px'
                         }}
                       >
-                        <Badge variant="emerald" style={{ marginBottom: '8px' }}>
+                        <Badge variant="emerald" style={{ marginBottom: '8px', whiteSpace: 'normal', textAlign: 'left' }}>
                           Week {wk.week}: {wk.title}
                         </Badge>
                         <ul
                           style={{
                             marginLeft: '16px',
-                            fontSize: '0.78rem',
+                            fontSize: '0.8rem',
                             color: 'var(--shadcn-muted-fg)',
-                            lineHeight: 1.55
+                            lineHeight: 1.55,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '4px'
                           }}
                         >
                           {wk.tasks.map((t, idx) => (
@@ -350,6 +498,24 @@ export default function AISkillBotPage() {
                     </div>
                   </div>
                 )}
+
+                {msg.model && (
+                  <div
+                    style={{
+                      marginTop: '10px',
+                      paddingTop: '6px',
+                      borderTop: '1px dashed rgba(255,255,255,0.06)',
+                      display: 'flex',
+                      justifyContent: 'flex-end',
+                      fontSize: '0.68rem',
+                      color: 'var(--shadcn-muted-fg)'
+                    }}
+                  >
+                    {msg.source === 'gemini'
+                      ? `Generated live by ${formatModelBadge(msg.model)}`
+                      : 'Local Fallback Engine'}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -359,6 +525,77 @@ export default function AISkillBotPage() {
             </div>
           )
         )}
+
+        {messages.length === 1 && !isLoading && (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '8px',
+              padding: '4px 0 8px 46px'
+            }}
+          >
+            {QUICK_PROMPTS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() =>
+                  chip.type === 'roadmap'
+                    ? handleGenerateRoadmap(chip.value)
+                    : sendQuestion(chip.value)
+                }
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 12px',
+                  borderRadius: '999px',
+                  border: '1px solid var(--shadcn-border)',
+                  background: '#121216',
+                  color: '#d4d4d8',
+                  fontSize: '0.78rem',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                {chip.type === 'roadmap' ? (
+                  <Map size={12} style={{ color: '#10b981' }} />
+                ) : (
+                  <BookOpen size={12} style={{ color: '#22d3ee' }} />
+                )}
+                <span>{chip.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {isLoading && (
+          <div className="message msg-bot">
+            <div className="msg-avatar bot-avatar">
+              <Sparkles style={{ width: '20px', height: '20px' }} />
+            </div>
+            <div
+              className="msg-bubble"
+              style={{
+                background: '#121216',
+                borderColor: 'var(--shadcn-border)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '10px',
+                color: 'var(--shadcn-muted-fg)',
+                fontSize: '0.86rem'
+              }}
+            >
+              <Loader2 size={16} className="animate-spin" style={{ color: '#10b981' }} />
+              <span>
+                {loadingMode === 'roadmap'
+                  ? 'Crafting your personalized 4-week roadmap with Gemini...'
+                  : 'SkillBot is thinking...'}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div ref={chatEndRef} />
       </div>
 
@@ -376,13 +613,14 @@ export default function AISkillBotPage() {
             id="chat-input"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a technical question (e.g. React useEffect) or enter a skill for a 4-week roadmap..."
+            placeholder="Ask a technical question, follow up on previous replies, or type a skill & click Roadmap..."
             autoComplete="off"
+            disabled={isLoading}
             required
           />
-          <Button type="submit" variant="default" disabled={isLoading}>
-            <Send size={16} />
-            <span>Send</span>
+          <Button type="submit" variant="default" disabled={isLoading || !input.trim()}>
+            {isLoading ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+            <span>{isLoading ? 'Sending' : 'Send'}</span>
           </Button>
         </form>
       </div>

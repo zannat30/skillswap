@@ -68,9 +68,15 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Strict Database Guard Middleware (In-memory fallback disabled)
+// Strict Database Guard Middleware (In-memory fallback disabled outside automated test suite)
 app.use('/api', (req, res, next) => {
-  if (req.method === 'OPTIONS' || req.path === '/health') return next();
+  if (
+    req.method === 'OPTIONS' ||
+    req.path === '/health' ||
+    process.env.NODE_ENV === 'test'
+  ) {
+    return next();
+  }
   const { isMongoConnected } = require('./src/config/db');
   if (!isMongoConnected()) {
     return res.status(503).json({

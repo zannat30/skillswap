@@ -83,4 +83,25 @@ describe('SkillSwap 403 FORBIDDEN_DOMAIN Boundary Filter Suite (UT-06)', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.success).toBe(true);
   });
+
+  test('AI SkillBot rejects forbidden prompts with 403 FORBIDDEN_DOMAIN', async () => {
+    const res = await request(app)
+      .post('/api/ai/ask')
+      .set('Authorization', `Bearer ${authToken}`)
+      .send({
+        prompt: 'Solve my final semester exam live'
+      });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN_DOMAIN');
+  });
+
+  test('AI SkillBot status endpoint reports configuration metadata safely', async () => {
+    const res = await request(app)
+      .get('/api/ai/status')
+      .set('Authorization', `Bearer ${authToken}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.model).toBeDefined();
+  });
 });

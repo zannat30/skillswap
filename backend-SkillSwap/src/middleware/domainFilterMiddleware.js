@@ -1,9 +1,9 @@
 const { ALLOWED_DOMAINS, checkForbiddenInput } = require('../utils/forbiddenKeywords');
 
 const domainFilterMiddleware = (req, res, next) => {
-  const { skill, skillName, domain, question, topic, description } = req.body || {};
+  const { skill, skillName, domain, question, prompt, topic, description } = req.body || {};
 
-  const candidateStrings = [skill, skillName, domain, question, topic, description].filter(Boolean);
+  const candidateStrings = [skill, skillName, domain, question, prompt, topic, description].filter(Boolean);
   const { isForbidden, flaggedInput } = checkForbiddenInput(candidateStrings);
 
   if (isForbidden) {
