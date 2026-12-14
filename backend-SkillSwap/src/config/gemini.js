@@ -2,9 +2,19 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const DEFAULT_MODEL_CANDIDATES = [
   'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
   'gemini-flash-lite-latest',
-  'gemini-flash-latest'
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite'
 ];
+
+// Models known to be deprecated (404) or frequently overloaded (503 / 30s+ stalls)
+const DEPRIORITIZED_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-flash-latest'
+]);
+
+const PER_MODEL_TIMEOUT_MS = 10000;
 
 const SYSTEM_INSTRUCTION = `You are SkillBot, the official 24/7 AI Technical Mentor on SkillSwap — an AI-Powered Decentralized Knowledge Exchange & Virtual Barter Economy Platform.
 
@@ -39,16 +49,19 @@ const getApiKey = () => {
 const isGeminiConfigured = () => Boolean(getApiKey());
 
 const getPreferredModelNames = () => {
-  const configured = (process.env.GEMINI_MODEL_NAME || '').trim();
+  const configured = (process.env.GEMINI_MODEL_NAME || '').trim().replace(/^models\//i, '');
   const candidates = [];
-  if (isValidModelName(configured)) {
-    candidates.push(configured.replace(/^models\//i, ''));
+
+  if (isValidModelName(configured) && !DEPRIORITIZED_MODELS.has(configured.toLowerCase())) {
+    candidates.push(configured);
   }
+
   for (const fallback of DEFAULT_MODEL_CANDIDATES) {
     if (!candidates.includes(fallback)) {
       candidates.push(fallback);
     }
   }
+
   return candidates;
 };
 
@@ -103,6 +116,18 @@ const sanitizeHistory = (history = []) => {
   return cleaned;
 };
 
+const withTimeout = (promise, ms, label) => {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`Request timed out after ${ms}ms (${label})`);
+      err.status = 504;
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
+};
+
 const generateWithGemini = async ({
   prompt,
   history = [],
@@ -121,18 +146,29 @@ const generateWithGemini = async ({
 
   for (const modelName of candidates) {
     try {
-      const model = genAI.getGenerativeModel({
-        model: modelName,
-        systemInstruction,
-        ...(generationConfig ? { generationConfig } : {})
-      });
+      const model = genAI.getGenerativeModel(
+        {
+          model: modelName,
+          systemInstruction,
+          ...(generationConfig ? { generationConfig } : {})
+        },
+        { timeout: PER_MODEL_TIMEOUT_MS }
+      );
 
       let result;
       if (safeHistory.length > 0) {
         const chat = model.startChat({ history: safeHistory });
-        result = await chat.sendMessage(prompt);
+        result = await withTimeout(
+          chat.sendMessage(prompt),
+          PER_MODEL_TIMEOUT_MS + 1000,
+          modelName
+        );
       } else {
-        result = await model.generateContent(prompt);
+        result = await withTimeout(
+          model.generateContent(prompt),
+          PER_MODEL_TIMEOUT_MS + 1000,
+          modelName
+        );
       }
 
       const text = result?.response?.text?.() || '';
