@@ -31,6 +31,7 @@ const { sweepExpiredPendingSessions } = require('./src/controllers/sessionContro
 const { optionalAuth } = require('./src/middleware/authMiddleware');
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 const io = new Server(server, {
